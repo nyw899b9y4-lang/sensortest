@@ -49,9 +49,24 @@ canvas.curve{width:100%;height:150px;background:#0c1328;border-radius:8px;displa
   .big .v{font-size:40px} .rows{margin:2px 0 4px} .row{padding:1px 0;grid-template-columns:58px 12px 1fr 96px;font-size:13px}
   canvas.curve{height:80px} .meta{margin-top:4px;font-size:12.5px;gap:12px}
 }
+#intro{position:fixed;inset:0;z-index:50;background:#1d2a52;display:flex;flex-direction:column;transition:opacity .6s}
+#intro.off{opacity:0;pointer-events:none}
+#intro .sc{flex:1;position:relative}
+#intro svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+#intro .skip{position:absolute;right:14px;top:calc(14px + env(safe-area-inset-top));z-index:2;background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:22px;padding:10px 18px;font:inherit}
+#again{display:none}
+.mob #sB,.desk #sA{display:none}
 </style>
 </head>
 <body>
+<div id="intro" aria-label="Einführung">
+  <div class="sc">
+    <svg id="sA" viewBox="0 0 300 520" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Figur legt den Finger auf die Rückkamera des Handys"></svg>
+    <svg id="sB" viewBox="0 0 800 440" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Figur setzt sich vor die Webcam und legt den Finger auf die Rückkamera"></svg>
+  </div>
+  <button class="skip" id="skip">Überspringen</button>
+  <button id="again"></button>
+</div>
 <header><b>Sensortest</b><span>Lazarus Technologies · keine Diagnose</span></header>
 <main>
   <div class="modes">
@@ -477,8 +492,17 @@ $('csv').onclick=()=>{
     navigator.share({files:[file],title:'Sensortest',text:'Sensortest-Messung (nur Kurve, kein Bild)'}).catch(()=>{});
   }else{ a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
 };
-startCam();
+// Intro einmal abspielen (Handy: Fingerszene, PC: Webcam-Szene), danach echte Messung.
+const isMob=/Android|iPhone|iPad/i.test(navigator.userAgent);
+document.body.classList.add(isMob?'mob':'desk');
+const introEl=$('intro');
+let introDone=false;
+function endIntro(){ if(introDone) return; introDone=true; introEl.classList.add('off'); setTimeout(()=>introEl.style.display='none',700); startCam(); }
+$('skip').onclick=endIntro;
+if(sessionStorage.getItem('introGesehen')||matchMedia('(prefers-reduced-motion: reduce)').matches){ introEl.style.display='none'; introDone=true; startCam(); }
+else { sessionStorage.setItem('introGesehen','1'); setTimeout(endIntro,(isMob?22:26)*1000-700); }
 })();
 </script>
+<script src="intro.js"></script>
 </body>
 </html>
