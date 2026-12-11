@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sensortest · Lazarus Technologies</title>
+<style>
+:root{--bg:#0f1730;--card:#17213f;--ink:#eef2ff;--mute:#9aa6c8;--ok:#7fd1b9;--warn:#ffcf6e;--bad:#ff8a8a;--face:#8fb8ff;--finger:#ff9db0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{padding:14px 18px;border-bottom:1px solid #26325a;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+header b{font-size:17px;letter-spacing:.2px}
+header span{color:var(--mute);font-size:13px}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.note{background:#1d2a52;border-radius:10px;padding:10px 14px;color:#cfd8f5;font-size:13.5px;margin-bottom:14px}
+.modes{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+button{font:inherit;border:0;border-radius:10px;padding:11px 16px;cursor:pointer;background:#2a3870;color:var(--ink)}
+button.prim{background:#3e66d8}
+button.sel{outline:2px solid var(--ok)}
+button:disabled{opacity:.45;cursor:default}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border-radius:14px;padding:12px}
+.stage{position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:10px;overflow:hidden}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.stage.mirror video,.stage.mirror canvas.ov{transform:scaleX(-1)}
+.stage.small{width:38%;margin-left:auto}
+.stage .hint{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:14px;text-shadow:0 1px 3px #000}
+.stage .idle{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mute);text-align:center;padding:20px}
+.priv{font-size:12.5px;color:var(--mute);margin-top:8px}
+.big{display:flex;align-items:baseline;gap:10px}
+.big .v{font-size:54px;font-weight:650;font-variant-numeric:tabular-nums}
+.big .u{color:var(--mute)}
+.rows{margin:8px 0 10px}
+.row{display:grid;grid-template-columns:78px 14px 1fr 120px;align-items:center;gap:8px;padding:4px 0;font-size:14px}
+.dot{width:12px;height:12px;border-radius:50%;background:#555}
+.bar{height:7px;background:#2a3560;border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--warn);transition:width .3s}
+canvas.curve{width:100%;height:150px;background:#0c1328;border-radius:8px;display:block}
+.small-txt{font-size:12.5px;color:var(--mute)}
+.meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px;color:#cfd8f5;margin-top:8px}
+.meta b{font-variant-numeric:tabular-nums}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+footer{color:var(--mute);font-size:12px;text-align:center;padding:18px}
+</style>
+</head>
+<body>
+<header><b>Lazarus Technologies · Sensortest</b><span>Technische Erprobung · kein Medizinprodukt · keine Diagnose</span></header>
+<main>
+  <div class="note">Am PC misst die <b>Webcam</b> den Puls im Gesicht. Am Handy misst die <b>Rückkamera</b> den Puls am Finger. Für den Vergleich öffnen Sie die Seite auf beiden Geräten und starten beide Messungen gleichzeitig. Am Ende laden Sie die Kurven als CSV herunter. Die Zeitstempel erlauben den Abgleich.</div>
+
+  <div class="modes">
+    <button id="mFace" class="sel">Gesicht · Webcam / Frontkamera</button>
+    <button id="mFinger">Finger · Rückkamera am Handy</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div id="stage" class="stage mirror">
+        <video id="vid" playsinline muted></video>
+        <canvas id="ov" class="ov"></canvas>
+        <div id="idle" class="idle">Kamera ist aus.<br>Mit „Messung starten“ schalten Sie sie ein.</div>
+        <div id="hint" class="hint"></div>
+      </div>
+      <div class="priv">Ihr Bild bleibt auf diesem Gerät. Es wird weder hochgeladen noch gespeichert. Ausgewertet werden nur Farbmittelwerte, daraus entsteht die Pulskurve.</div>
+      <div class="actions">
+        <button id="start" class="prim">Messung starten</button>
+        <button id="stop" disabled>Stoppen</button>
+        <button id="shrink" disabled>Bild verkleinern</button>
+        <button id="torch" disabled style="display:none">Licht an/aus</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="big"><span class="v" id="bpm">--</span><span class="u">Schläge/min</span></div>
+      <div class="rows">
+        <div class="row"><span id="l1">Gesicht</span><span class="dot" id="d1"></span><div class="bar"><i id="b1"></i></div><span id="s1">–</span></div>
+        <div class="row"><span>Ruhe</span><span class="dot" id="d2"></span><div class="bar"><i id="b2"></i></div><span id="s2">–</span></div>
+        <div class="row"><span>Signal</span><span class="dot" id="d3"></span><div class="bar"><i id="b3"></i></div><span id="s3">–</span></div>
+      </div>
+      <canvas id="curve" class="curve"></canvas>
+      <div class="meta">
+        <span>Dauer <b id="dur">0:00</b></span>
+        <span>Bildrate <b id="fps">–</b></span>
+        <span>Schläge <b id="beats">0</b></span>
+        <span>RMSSD <b id="rmssd">–</b></span>
+        <span>Uhr <b id="clock">–</b></span>
+      </div>
+      <div class="actions">
+        <button id="csv" disabled>Kurve als CSV</button>
+      </div>
+      <div class="small-txt" style="margin-top:8px">Die Werte dienen nur dem Technikvergleich zwischen Gesicht und Finger. Sie sind nicht zur Beurteilung der Gesundheit gedacht.</div>
+    </div>
+  </div>
+</main>
+<footer>Sensortest v0.1 · Verarbeitung vollständig im Browser · keine Datenübertragung</footer>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const vid=$('vid'),ov=$('ov'),stage=$('stage'),curve=$('curve');
+const FS=30;               // Ziel-Abtastrate nach Resampling
+let mode='face', stream=null, track=null, running=false, torchOn=false;
+let proc=document.createElement('canvas'), pctx=proc.getContext('2d',{willReadFrequently:true});
+let raw=[], tRaw=[];       // Roh-Mittelwerte mit Zeitstempel
+let uni=[], tUni=[];       // gleichmäßig abgetastet (RGB)
+let pos=[], filt=[];       // POS-Ausgang, gefiltert
+let peaks=[], log=[];      // Schlagzeitpunkte, CSV-Zeilen
+let t0=0, lastFrameT=0, frameTimes=[], motion=0, prevMean=null, quality={c:0,r:0,s:0}, bpmVal=null, snr=-99;
+
+// ---------- Modus ----------
+function setMode(m){
+  if(running) return;
+  mode=m;
+  $('mFace').classList.toggle('sel',m==='face');
+  $('mFinger').classList.toggle('sel',m==='finger');
+  stage.classList.toggle('mirror',m==='face');
+  $('l1').textContent=m==='face'?'Gesicht':'Finger';
+}
+$('mFace').onclick=()=>setMode('face');
+$('mFinger').onclick=()=>setMode('finger');
+if(/Android|iPhone|iPad/i.test(navigator.userAgent)) setMode('finger');
+
+// ---------- Start / Stopp ----------
+$('start').onclick=async()=>{
+  try{
+    const c= mode==='face'
+      ? {video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false}
+      : {video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false};
+    stream=await navigator.mediaDevices.getUserMedia(c);
+  }catch(e){ $('hint').textContent='Kamera nicht verfügbar: '+e.name; return; }
+  track=stream.getVideoTracks()[0];
+  vid.srcObject=stream; await vid.play();
+  $('idle').style.display='none';
+  raw=[];tRaw=[];uni=[];tUni=[];pos=[];filt=[];peaks=[];log=[];prevMean=null;bpmVal=null;
+  resetFilters();
+  t0=performance.now(); running=true;
+  $('start').disabled=true; $('stop').disabled=false; $('shrink').disabled=false; $('csv').disabled=true;
+  $('mFace').disabled=$('mFinger').disabled=true;
+  // Licht (nur wo der Browser es erlaubt, z. B. Chrome auf Android)
+  const caps=track.getCapabilities?track.getCapabilities():{};
+  if(mode==='finger' && caps.torch){ $('torch').style.display=''; $('torch').disabled=false; setTorch(true); }
+  else $('torch').style.display='none';
+  loop();
+};
+$('stop').onclick=stop;
+function stop(){
+  running=false;
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  stream=null; torchOn=false;
+  $('start').disabled=false; $('stop').disabled=true; $('shrink').disabled=true; $('torch').disabled=true;
+  $('mFace').disabled=$('mFinger').disabled=false;
+  $('csv').disabled=log.length===0;
+  $('idle').style.display=''; $('hint').textContent='';
+  ov.getContext('2d').clearRect(0,0,ov.width,ov.height);
+}
+$('shrink').onclick=()=>{stage.classList.toggle('small'); $('shrink').textContent=stage.classList.contains('small')?'Bild vergrößern':'Bild verkleinern';};
+$('torch').onclick=()=>setTorch(!torchOn);
+async function setTorch(on){ try{ await track.applyConstraints({advanced:[{torch:on}]}); torchOn=on; }catch(e){} }
+
+// ---------- Geometrie Gesichtsrahmen (normiert auf Videohöhe) ----------
+function faceGeom(W,H){
+  const cx=W/2, cy=H*0.47, rx=H*0.21, ry=H*0.29;
+  return {cx,cy,rx,ry,
+    eyeY: cy-ry*0.12,
+    rois:[
+      {x:cx-rx*0.45,y:cy-ry*0.78,w:rx*0.9,h:ry*0.26},      // Stirn
+      {x:cx-rx*0.72,y:cy+ry*0.05,w:rx*0.38,h:ry*0.30},     // Wange
+      {x:cx+rx*0.34,y:cy+ry*0.05,w:rx*0.38,h:ry*0.30}      // Wange
+    ]};
+}
+
+// ---------- Hauptschleife ----------
+function loop(){
+  if(!running) return;
+  const cb=()=>{ sample(); if(running) schedule(); };
+  const schedule=()=> vid.requestVideoFrameCallback ? vid.requestVideoFrameCallback(cb) : requestAnimationFrame(cb);
+  schedule();
+}
+
+function sample(){
+  const now=performance.now();
+  if(now-lastFrameT<5) return; lastFrameT=now;
+  frameTimes.push(now); while(frameTimes.length&&now-frameTimes[0]>2000) frameTimes.shift();
+  const W=vid.videoWidth,H=vid.videoHeight; if(!W) return;
+  const sw=160, sh=Math.round(160*H/W);
+  if(proc.width!==sw){proc.width=sw;proc.height=sh;}
+  pctx.drawImage(vid,0,0,sw,sh);
+  const img=pctx.getImageData(0,0,sw,sh).data;
+  let R=0,G=0,B=0,n=0,skin=0,tot=0;
+  if(mode==='face'){
+    const g=faceGeom(sw,sh);
+    for(const r of g.rois){
+      for(let y=Math.max(0,r.y|0);y<Math.min(sh,(r.y+r.h)|0);y++)
+      for(let x=Math.max(0,r.x|0);x<Math.min(sw,(r.x+r.w)|0);x++){
+        const i=(y*sw+x)*4,rr=img[i],gg=img[i+1],bb=img[i+2]; tot++;
+        if(rr>95&&gg>40&&bb>20&&rr>gg&&rr>bb&&(rr-gg)>12&&rr<252){skin++;R+=rr;G+=gg;B+=bb;n++;}
+      }
+    }
+    quality.c=tot?skin/tot:0;
+  }else{
+    const x0=sw*0.2|0,x1=sw*0.8|0,y0=sh*0.2|0,y1=sh*0.8|0; let sat=0;
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*sw+x)*4;R+=img[i];G+=img[i+1];B+=img[i+2];n++; if(img[i]>250&&img[i+1]>250)sat++;}
+    const r=R/n,g=G/n,b=B/n;
+    // Finger deckt die Linse: Bild rot dominiert, kaum Struktur
+    const redDom=Math.min(1,Math.max(0,(r/(g+b+1)-0.8)/1.2));
+    const bright=Math.min(1,Math.max(0,(r-40)/60));
+    quality.c=Math.min(redDom,bright)*(1-Math.min(1,sat/n*3));
+  }
+  if(!n){ pushRaw(now,null); drawOverlay(); updUI(); return; }
+  const m=[R/n,G/n,B/n];
+  // Bewegung: relative Änderung der Mittelwerte
+  if(prevMean){const d=Math.abs(m[0]-prevMean[0])+Math.abs(m[1]-prevMean[1])+Math.abs(m[2]-prevMean[2]); motion=motion*0.85+d*0.15;}
+  prevMean=m;
+  pushRaw(now,m);
+  drawOverlay(); updUI();
+}
+
+// ---------- Resampling auf 30 Hz ----------
+function pushRaw(t,m){
+  if(!m){ return; }
+  raw.push(m); tRaw.push(t);
+  const tStart=tRaw[0];
+  if(!tUni.length) {tUni.push(tStart); uni.push(m); onUni(); return;}
+  let next=tUni[tUni.length-1]+1000/FS;
+  while(next<=t){
+    const k=tRaw.length-2, ta=tRaw[k], tb=tRaw[k+1], a=raw[k], b=raw[k+1];
+    const f=tb>ta?(next-ta)/(tb-ta):1;
+    uni.push([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f]); tUni.push(next);
+    onUni(); next+=1000/FS;
+  }
+  if(raw.length>4){raw.splice(0,raw.length-4);tRaw.splice(0,tRaw.length-4);}
+}
+
+// ---------- Filter (Biquad, RBJ) ----------
+function biquad(type,f0,Q){
+  const w=2*Math.PI*f0/FS,c=Math.cos(w),s=Math.sin(w),al=s/(2*Q);let b0,b1,b2,a0=1+al,a1=-2*c,a2=1-al;
+  if(type==='hp'){b0=(1+c)/2;b1=-(1+c);b2=(1+c)/2;} else {b0=(1-c)/2;b1=1-c;b2=(1-c)/2;}
+  const k={b0:b0/a0,b1:b1/a0,b2:b2/a0,a1:a1/a0,a2:a2/a0,x1:0,x2:0,y1:0,y2:0};
+  k.run=x=>{const y=k.b0*x+k.b1*k.x1+k.b2*k.x2-k.a1*k.y1-k.a2*k.y2;k.x2=k.x1;k.x1=x;k.y2=k.y1;k.y1=y;return y;};
+  return k;
+}
+let chain=[];
+function resetFilters(){chain=[biquad('hp',0.7,0.707),biquad('hp',0.7,0.707),biquad('lp',3.5,0.707),biquad('lp',3.5,0.707)];}
+resetFilters();
+
+// ---------- POS (Wang et al. 2017) bzw. Rotkanal (Finger) ----------
+const L=48; // 1,6 s Fenster
+let H=[];
+function onUni(){
+  const n=uni.length-1;
+  let out=null;
+  if(mode==='face'){
+    H.push(0);
+    if(n>=L-1){
+      let mr=0,mg=0,mb=0;for(let i=n-L+1;i<=n;i++){mr+=uni[i][0];mg+=uni[i][1];mb+=uni[i][2];}
+      mr/=L;mg/=L;mb/=L;
+      const s1=[],s2=[];
+      for(let i=n-L+1;i<=n;i++){const r=uni[i][0]/mr,g=uni[i][1]/mg,b=uni[i][2]/mb;s1.push(g-b);s2.push(g+b-2*r);}
+      const sd=a=>{const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)*(y-m),0)/a.length)};
+      const al=sd(s1)/(sd(s2)||1e-9);
+      const h=s1.map((v,i)=>v+al*s2[i]); const hm=h.reduce((x,y)=>x+y,0)/L;
+      const base=H.length-L; for(let i=0;i<L;i++) H[base+i]+=h[i]-hm;
+      out=H[base]; // dieser Wert ist jetzt vollständig überlagert
+    }
+    if(H.length>L*4) H.splice(0,H.length-L*4);
+  }else{
+    out=-uni[n][0];
+  }
+  if(out===null) return;
+  let y=out; for(const f of chain) y=f.run(y);
+  const t=tUni[n]-(mode==='face'?(L-1)*1000/FS:0);
+  pos.push(out); filt.push({t,y});
+  if(filt.length>FS*20) filt.shift();
+  detectPeak();
+  log.push([Math.round(performance.timeOrigin+t), out.toFixed(6), y.toFixed(6), bpmVal?bpmVal.toFixed(1):'' , quality.c.toFixed(2)]);
+  if(filt.length%15===0) estimate();
+}
+
+// ---------- Schlagerkennung ----------
+function detectPeak(){
+  const k=filt.length-3; if(k<FS*3) return;
+  const a=filt[k-1].y,b=filt[k].y,c=filt[k+1].y;
+  if(!(b>a&&b>=c)) return;
+  const win=filt.slice(-FS*4).map(p=>p.y); const sd=Math.sqrt(win.reduce((x,v)=>x+v*v,0)/win.length);
+  if(b<0.4*sd) return;
+  const t=filt[k].t;
+  if(peaks.length&&t-peaks[peaks.length-1]<330) { if(b>filt[k].y) peaks[peaks.length-1]=t; return; }
+  peaks.push(t);
+}
+
+// ---------- Frequenzschätzung (10 s, 42–210 /min) ----------
+function estimate(){
+  const N=Math.min(filt.length,FS*10); if(N<FS*5){bpmVal=null;return;}
+  const x=filt.slice(-N).map(p=>p.y);
+  let best=0,bf=0,tot=0; const P=[];
+  for(let f=0.7;f<=3.5;f+=0.01){let re=0,im=0;for(let i=0;i<N;i++){const w=2*Math.PI*f*i/FS;re+=x[i]*Math.cos(w);im+=x[i]*Math.sin(w);}const p=re*re+im*im;P.push([f,p]);tot+=p;if(p>best){best=p;bf=f;}}
+  let sig=0; for(const [f,p] of P) if(Math.abs(f-bf)<=0.1||Math.abs(f-2*bf)<=0.15) sig+=p;
+  snr=10*Math.log10(sig/Math.max(tot-sig,1e-12));
+  bpmVal=bf*60;
+}
+
+// ---------- Overlay ----------
+function drawOverlay(){
+  const r=ov.getBoundingClientRect(); const dpr=devicePixelRatio||1;
+  if(ov.width!==Math.round(r.width*dpr)){ov.width=Math.round(r.width*dpr);ov.height=Math.round(r.height*dpr);}
+  const c=ov.getContext('2d'); c.clearRect(0,0,ov.width,ov.height);
+  // Abbildung Video -> Anzeige (object-fit: cover)
+  const W=vid.videoWidth,Hh=vid.videoHeight; const s=Math.max(ov.width/W,ov.height/Hh);
+  const ox=(ov.width-W*s)/2, oy=(ov.height-Hh*s)/2;
+  const col=quality.c>0.6?'#7fd1b9':quality.c>0.3?'#ffcf6e':'#ff8a8a';
+  c.lineWidth=3*dpr; c.strokeStyle=col;
+  if(mode==='face'){
+    const g=faceGeom(W,Hh);
+    c.beginPath(); c.ellipse(ox+g.cx*s,oy+g.cy*s,g.rx*s,g.ry*s,0,0,Math.PI*2); c.stroke();
+    c.setLineDash([8*dpr,6*dpr]); c.lineWidth=2*dpr; c.strokeStyle='rgba(255,255,255,.7)';
+    c.beginPath(); c.moveTo(ox+(g.cx-g.rx*0.85)*s,oy+g.eyeY*s); c.lineTo(ox+(g.cx+g.rx*0.85)*s,oy+g.eyeY*s); c.stroke(); c.setLineDash([]);
+    c.fillStyle=quality.c>0.6?'rgba(127,209,185,.28)':'rgba(255,207,110,.22)';
+    for(const q of g.rois){ c.fillRect(ox+q.x*s,oy+q.y*s,q.w*s,q.h*s); }
+  }else{
+    const R=Math.min(ov.width,ov.height)*0.32;
+    c.beginPath(); c.arc(ov.width/2,ov.height/2,R,0,Math.PI*2); c.stroke();
+  }
+}
+
+// ---------- Anzeige ----------
+function setRow(i,val,txt){
+  const col=val>0.66?'var(--ok)':val>0.33?'var(--warn)':'var(--bad)';
+  $('d'+i).style.background=col; const b=$('b'+i); b.style.width=Math.round(val*100)+'%'; b.style.background=col; $('s'+i).textContent=txt;
+}
+function updUI(){
+  const el=(performance.now()-t0)/1000;
+  $('dur').textContent=Math.floor(el/60)+':'+String(Math.floor(el%60)).padStart(2,'0');
+  $('fps').textContent=frameTimes.length>1?Math.round((frameTimes.length-1)/((frameTimes.at(-1)-frameTimes[0])/1000))+' fps':'–';
+  $('clock').textContent=new Date().toLocaleTimeString('de-DE');
+  const c=quality.c;
+  if(mode==='face') setRow(1,c,c>0.6?'im Rahmen':c>0.3?'ausrichten':'nicht erkannt');
+  else setRow(1,c,c>0.6?'Kontakt':c>0.3?'ganz auflegen':'kein Kontakt');
+  const calm=Math.max(0,Math.min(1,1-(motion-0.4)/3));
+  setRow(2,calm,calm>0.66?'ruhig':calm>0.33?'etwas ruhiger':'Bewegung');
+  const sq=Math.max(0,Math.min(1,(snr+4)/10));
+  setRow(3,bpmVal?sq:0,!bpmVal?'sammeln …':sq>0.66?'klar':sq>0.33?'schwach':'unklar');
+  $('bpm').textContent=bpmVal&&sq>0.33&&c>0.3?Math.round(bpmVal):'--';
+  // Hinweis im Bild
+  let h='';
+  if(mode==='face') h=c<0.3?'Gesicht in das Oval, Augen auf die Linie.':calm<0.4?'Bitte ruhig halten.':!bpmVal?'Gut so. Puls wird gesammelt …':'';
+  else h=c<0.3?'Zeigefinger ganz auf die Rückkamera legen.':calm<0.4?'Finger locker aufliegen lassen, nicht drücken.':!bpmVal?'Gut so. Puls wird gesammelt …':'';
+  $('hint').textContent=h;
+  // Schläge, RMSSD (nur Kurvenvergleich, keine Bewertung)
+  const pk=peaks.filter(t=>t>performance.now()-60000); $('beats').textContent=peaks.length;
+  const rr=[];for(let i=1;i<pk.length;i++)rr.push(pk[i]-pk[i-1]);
+  const good=rr.filter(v=>v>300&&v<2000); let d=0,k=0;for(let i=1;i<good.length;i++){d+=(good[i]-good[i-1])**2;k++;}
+  $('rmssd').textContent=k>5?Math.round(Math.sqrt(d/k))+' ms':'–';
+  drawCurve();
+}
+function drawCurve(){
+  const dpr=devicePixelRatio||1,r=curve.getBoundingClientRect();
+  if(curve.width!==Math.round(r.width*dpr)){curve.width=Math.round(r.width*dpr);curve.height=Math.round(r.height*dpr);}
+  const c=curve.getContext('2d'),W=curve.width,Hc=curve.height; c.clearRect(0,0,W,Hc);
+  const pts=filt.slice(-FS*8); if(pts.length<3) return;
+  let mx=1e-9; for(const p of pts) mx=Math.max(mx,Math.abs(p.y));
+  const tEnd=pts.at(-1).t,span=8000;
+  c.strokeStyle=mode==='face'?'#8fb8ff':'#ff9db0'; c.lineWidth=2*dpr; c.beginPath();
+  pts.forEach((p,i)=>{const x=W-(tEnd-p.t)/span*W,y=Hc/2-p.y/mx*Hc*0.42; i?c.lineTo(x,y):c.moveTo(x,y);}); c.stroke();
+  c.fillStyle='#fff'; for(const t of peaks){ if(t<tEnd-span) continue; const x=W-(tEnd-t)/span*W; c.fillRect(x-dpr,Hc-10*dpr,2*dpr,8*dpr); }
+}
+
+// ---------- CSV ----------
+$('csv').onclick=()=>{
+  const head='zeit_ms_epoch,rohsignal,gefiltert,bpm_schaetzung,kontakt\n';
+  const blob=new Blob([head+log.map(r=>r.join(',')).join('\n')],{type:'text/csv'});
+  const a=document.createElement('a'); const d=new Date();
+  a.href=URL.createObjectURL(blob); a.download=`sensortest_${mode==='face'?'gesicht':'finger'}_${d.toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
+  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+})();
+</script>
+</body>
+</html>
