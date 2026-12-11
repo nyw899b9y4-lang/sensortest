@@ -180,7 +180,10 @@ function stop(silent){
 }
 $('shrink').onclick=()=>{stage.classList.toggle('small'); $('shrink').textContent=stage.classList.contains('small')?'Bild groß':'Bild klein';};
 $('torch').onclick=()=>setTorch(!torchOn);
-async function setTorch(on){ try{ await track.applyConstraints({advanced:[{torch:on}]}); torchOn=on; }catch(e){} }
+async function setTorch(on){
+  try{ await track.applyConstraints({advanced:[{torch:on}]}); torchOn=on; return; }catch(e){}
+  try{ await track.applyConstraints({torch:on}); torchOn=on; }catch(e){}
+}
 
 // ---------- Geometrie Gesichtsrahmen (normiert auf Videohöhe) ----------
 function faceGeom(W,H){
@@ -234,7 +237,7 @@ function sample(){
   if(!n){ pushRaw(now,null); drawOverlay(); updUI(); return; }
   const m=[R/n,G/n,B/n];
   // Bewegung: relative Änderung der Mittelwerte
-  if(prevMean){const d=Math.abs(m[0]-prevMean[0])+Math.abs(m[1]-prevMean[1])+Math.abs(m[2]-prevMean[2]); motion=motion*0.85+d*0.15;}
+  if(prevMean){const d=(Math.abs(m[0]-prevMean[0])+Math.abs(m[1]-prevMean[1])+Math.abs(m[2]-prevMean[2]))/((m[0]+m[1]+m[2])/3+1)*100; motion=motion*0.85+d*0.15;}
   prevMean=m;
   if(quality.c>=0.5){
     badSince=null;
@@ -275,7 +278,17 @@ function biquad(type,f0,Q){
 let chain=[];
 const mkChain=()=>[biquad('hp',0.7,0.707),biquad('hp',0.7,0.707),biquad('lp',3.5,0.707),biquad('lp',3.5,0.707)];
 let chainG=[], filtR=[], filtG=[], fingerCh='R';
-function resetFilters(){chain=mkChain();chainG=mkChain();filtR=[];filtG=[];fingerCh='R';}
+let chLocked=false; const stR={}, stG={};
+function despike(st,v){
+  if(st.prev===undefined){st.prev=v;st.acc=v;st.d=[];return v;}
+  let d=v-st.prev; st.prev=v;
+  st.d.push(Math.abs(d)); if(st.d.length>90) st.d.shift();
+  const srt=[...st.d].sort((a,b)=>a-b), med=srt[srt.length>>1]||0;
+  const lim=Math.max(med*4,1e-4);
+  if(st.d.length>15 && Math.abs(d)>lim) d=Math.sign(d)*lim;
+  st.acc+=d; return st.acc;
+}
+function resetFilters(){chain=mkChain();chainG=mkChain();filtR=[];filtG=[];fingerCh='R';chLocked=false;for(const k of Object.keys(stR))delete stR[k];for(const k of Object.keys(stG))delete stG[k];}
 resetFilters();
 
 // ---------- POS (Wang et al. 2017) bzw. Rotkanal (Finger) ----------
@@ -302,14 +315,18 @@ function onUni(){
     // Finger: Rot- und Grünkanal parallel; genutzt wird der Kanal mit dem klareren Signal.
     // Rot läuft bei starkem Licht oft in die Sättigung, dann ist Grün besser.
     const t=tUni[n];
-    let yr=-uni[n][0]; for(const f of chain) yr=f.run(yr);
-    let yg=-uni[n][1]; for(const f of chainG) yg=f.run(yg);
+    // Relativsignal (-log) mit Sprungbereinigung: Belichtungssprünge und kurzes Verrutschen
+    // erzeugen große Einzelschritte, die nicht aus dem Puls stammen. Solche Schritte werden begrenzt.
+    let yr=despike(stR,-Math.log(Math.max(uni[n][0],1))); for(const f of chain) yr=f.run(yr);
+    let yg=despike(stG,-Math.log(Math.max(uni[n][1],1))); for(const f of chainG) yg=f.run(yg);
     filtR.push({t,y:yr}); filtG.push({t,y:yg});
     if(filtR.length>FS*20){filtR.shift();filtG.shift();}
     if(filtR.length%15===0 && filtR.length>=FS*5){
       const a=spectrum(filtR), b=spectrum(filtG);
-      const satR=uni[n][0]>245;
-      fingerCh=(satR||b.snr>a.snr+1)?'G':(a.snr>b.snr+1?'R':fingerCh);
+      // Kanal einmal nach 5 s festlegen; danach nur bei Rot-Sättigung wechseln.
+      const satR=uni[n][0]>240;
+      if(!chLocked){ fingerCh=(satR||b.snr>a.snr)?'G':'R'; chLocked=true; }
+      else if(satR) fingerCh='G';
     }
     filt=fingerCh==='G'?filtG:filtR;
     out=fingerCh==='G'?-uni[n][1]:-uni[n][0];
@@ -395,7 +412,7 @@ function updUI(){
   const c=quality.c;
   if(mode==='face') setRow(1,c,c>0.6?'im Rahmen':c>0.3?'ausrichten':'nicht erkannt');
   else setRow(1,c,c>0.6?'Kontakt':c>0.3?'ganz auflegen':'kein Kontakt');
-  const calm=Math.max(0,Math.min(1,1-(motion-0.4)/3));
+  const calm=Math.max(0,Math.min(1,1-(motion-0.8)/4));
   setRow(2,calm,calm>0.66?'ruhig':calm>0.33?'etwas ruhiger':'Bewegung');
   const sq=Math.max(0,Math.min(1,(snr+4)/10));
   setRow(3,bpmVal?sq:0,!bpmVal?'sammeln …':sq>0.66?'klar':sq>0.33?'schwach':'unklar');
