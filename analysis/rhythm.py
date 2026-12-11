@@ -33,7 +33,9 @@ def read_channels(path):
     if "kanal" in rows[0]:
         groups = {}
         for r in rows:
-            groups.setdefault(r["kanal"], []).append(r)
+            # Nur Rohkanäle; die App hängt eigene Zeilen (schlag, rhythmus, abgleich) an
+            if r["kanal"] in ("finger", "gesicht"):
+                groups.setdefault(r["kanal"], []).append(r)
     else:
         mode = "finger" if "kanal" in rows[0] or rows[0].get("rot") else "gesicht"
         groups = {mode: rows}
@@ -167,18 +169,24 @@ def classify(fe):
     return "regelmäßig"
 
 
-def windows(rr, tr, length=30.0, step=15.0):
+def windows(rr, tr, tb, q, length=30.0, step=15.0, min_good=0.8):
+    """Fenster nur werten, wenn mindestens 80 % der Schläge darin sauber sind."""
     if len(tr) == 0:
         return []
+    def one(a, b):
+        fe = features(rr[(tr >= a) & (tr < b)])
+        mb = (tb >= a) & (tb < b)
+        good = float(np.mean(q[mb] >= 0.8)) if mb.any() else 0.0
+        cls = classify(fe) if good >= min_good else f"nicht auswertbar ({good:.0%} saubere Schläge)"
+        return fe, cls
     out, a = [], tr[0]
     while a + length <= tr[-1] + 1e-6:
-        m = (tr >= a) & (tr < a + length)
-        fe = features(rr[m])
-        out.append((a - tr[0], fe, classify(fe)))
+        fe, cls = one(a, a + length)
+        out.append((a - tr[0], fe, cls))
         a += step
     if not out:
-        fe = features(rr)
-        out.append((0.0, fe, classify(fe)))
+        fe, cls = one(tr[0], tr[-1] + 1e-6)
+        out.append((0.0, fe, cls))
     return out
 
 
@@ -215,8 +223,8 @@ def report(path, png=None):
         res[ch] = (tb, q, curve, rr, tr)
         good = float(np.mean(q >= 0.8)) if len(q) else 0.0
         print(f"[{ch}] Schläge {len(tb)}, davon sauber {good:.0%}, RR-Paare {len(rr)}")
-        for a, fe, cls in windows(rr, tr):
-            if fe:
+        for a, fe, cls in windows(rr, tr, tb, q):
+            if fe and not cls.startswith("nicht"):
                 print(f"  ab {a:5.1f} s: HF {fe['hf']:.0f}/min, RMSSD {fe['rmssd']:.0f} ms, "
                       f"nRMSSD {fe['nrmssd']:.3f}, Shannon {fe['shannon']:.2f}, TPR {fe['tpr']:.2f}, "
                       f"Extraschläge {fe['extraschlaege']} -> {cls}")
