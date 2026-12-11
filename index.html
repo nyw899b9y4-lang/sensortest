@@ -137,6 +137,17 @@ async function startCam(){
       ? {video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false}
       : {video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false};
     stream=await navigator.mediaDevices.getUserMedia(c);
+    // Finger: gezielt die Hauptkamera (Weitwinkel) nehmen. Auf iPhones mit mehreren Linsen
+    // liefert Safari sonst oft eine Dual-/Triple-Kamera, die zwischen Linsen umschaltet.
+    if(mode==='finger'){
+      const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+      const main=devs.find(d=>/^(Rückkamera|Back Camera)$/i.test(d.label.trim()));
+      const cur=stream.getVideoTracks()[0];
+      if(main && cur.getSettings().deviceId!==main.deviceId){
+        stream.getTracks().forEach(t=>t.stop());
+        stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:{exact:main.deviceId},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false});
+      }
+    }
   }catch(e){
     $('idle').textContent=e.name==='NotAllowedError'?'Bitte Kamera erlauben':'Kamera nicht verfügbar';
     $('start').textContent='Kamera einschalten'; $('start').style.display=''; return;
@@ -333,7 +344,7 @@ function onUni(){
     out=fingerCh==='G'?-uni[n][1]:-uni[n][0];
     pos.push(out);
     detectPeak();
-    log.push([Math.round(performance.timeOrigin+t), out.toFixed(6), filt[filt.length-1].y.toFixed(6), bpmVal?bpmVal.toFixed(1):'', quality.c.toFixed(2), fingerCh]);
+    log.push([Math.round(performance.timeOrigin+t), out.toFixed(6), filt[filt.length-1].y.toFixed(6), bpmVal?bpmVal.toFixed(1):'', quality.c.toFixed(2), fingerCh, uni[n][0].toFixed(2), uni[n][1].toFixed(2), uni[n][2].toFixed(2)]);
     if(filt.length%15===0) estimate();
     return;
   }
@@ -455,8 +466,8 @@ function drawCurve(){
 // ---------- CSV ----------
 $('csv').onclick=()=>{
   const ua=navigator.userAgent.replace(/,/g,' ');
-  const meta=`# sensortest v0.2,modus=${mode},geraet=${ua},licht=${torchOn},bpm_ende=${bpmVal?bpmVal.toFixed(1):''},snr_db=${snr.toFixed(1)},schlaege=${peaks.length}\n`;
-  const head=meta+'zeit_ms_epoch,rohsignal,gefiltert,bpm_schaetzung,kontakt,kanal\n';
+  const meta=`# sensortest v0.6,modus=${mode},geraet=${ua},kamera=${track?track.label.replace(/,/g,' '):''},licht=${torchOn},bpm_ende=${bpmVal?bpmVal.toFixed(1):''},snr_db=${snr.toFixed(1)},schlaege=${peaks.length}\n`;
+  const head=meta+'zeit_ms_epoch,rohsignal,gefiltert,bpm_schaetzung,kontakt,kanal,rot,gruen,blau\n';
   const blob=new Blob([head+log.map(r=>r.join(',')).join('\n')],{type:'text/csv'});
   const a=document.createElement('a'); const d=new Date();
   a.href=URL.createObjectURL(blob); a.download=`sensortest_${mode==='face'?'gesicht':'finger'}_${d.toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
