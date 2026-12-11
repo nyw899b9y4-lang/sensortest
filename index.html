@@ -62,13 +62,12 @@ canvas.curve{width:100%;height:150px;background:#0c1328;border-radius:8px;displa
       <div id="stage" class="stage mirror">
         <video id="vid" playsinline muted></video>
         <canvas id="ov" class="ov"></canvas>
-        <div id="idle" class="idle">Kamera aus</div>
+        <div id="idle" class="idle">Kamera startet …</div>
         <div id="hint" class="hint"></div>
       </div>
       <div class="priv">Bild bleibt auf dem Gerät, nur die Kurve wird berechnet.</div>
       <div class="actions">
-        <button id="start" class="prim">Start</button>
-        <button id="stop" disabled>Stopp</button>
+        <button id="start" class="prim" style="display:none">Kamera einschalten</button>
         <button id="shrink" disabled>Bild klein</button>
         <button id="torch" disabled style="display:none">Licht</button>
       </div>
@@ -110,33 +109,43 @@ let t0=0, lastFrameT=0, frameTimes=[], motion=0, prevMean=null, quality={c:0,r:0
 
 // ---------- Modus ----------
 function setMode(m){
-  if(running) return;
+  const wasRunning=running;
+  if(running) stop(true);
   mode=m;
   $('mFace').classList.toggle('sel',m==='face');
   $('mFinger').classList.toggle('sel',m==='finger');
   stage.classList.toggle('mirror',m==='face');
   $('l1').textContent=m==='face'?'Gesicht':'Finger';
+  if(wasRunning) startCam();
 }
 $('mFace').onclick=()=>setMode('face');
 $('mFinger').onclick=()=>setMode('finger');
 if(/Android|iPhone|iPad/i.test(navigator.userAgent)) setMode('finger');
 
 // ---------- Start / Stopp ----------
-$('start').onclick=async()=>{
+// Ohne Startknopf: Kamera geht beim Öffnen an, die Aufzeichnung beginnt,
+// sobald Gesicht bzw. Finger stabil erkannt sind, und endet nach 60 s.
+const DUR=60000;
+let recording=false, recStart=0, goodSince=null, badSince=null;
+function clearBuffers(){raw=[];tRaw=[];uni=[];tUni=[];pos=[];filt=[];peaks=[];log=[];H=[];prevMean=null;bpmVal=null;snr=-99;resetFilters();}
+$('start').onclick=()=>startCam();
+async function startCam(){
+  $('start').style.display='none';
   try{
     const c= mode==='face'
       ? {video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false}
       : {video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}},audio:false};
     stream=await navigator.mediaDevices.getUserMedia(c);
-  }catch(e){ $('hint').textContent='Kamera nicht verfügbar: '+e.name; return; }
+  }catch(e){
+    $('idle').textContent=e.name==='NotAllowedError'?'Bitte Kamera erlauben':'Kamera nicht verfügbar';
+    $('start').textContent='Kamera einschalten'; $('start').style.display=''; return;
+  }
   track=stream.getVideoTracks()[0];
   vid.srcObject=stream; await vid.play();
   $('idle').style.display='none';
-  raw=[];tRaw=[];uni=[];tUni=[];pos=[];filt=[];peaks=[];log=[];prevMean=null;bpmVal=null;
-  resetFilters();
+  clearBuffers(); recording=false; goodSince=null; badSince=null;
   t0=performance.now(); running=true;
-  $('start').disabled=true; $('stop').disabled=false; $('shrink').disabled=false; $('csv').disabled=true;
-  $('mFace').disabled=$('mFinger').disabled=true;
+  $('shrink').disabled=false; $('csv').disabled=true;
   // Licht (nur wo der Browser es erlaubt, z. B. Chrome auf Android)
   const caps=track.getCapabilities?track.getCapabilities():{};
   if(mode==='finger' && caps.torch){ $('torch').style.display=''; $('torch').disabled=false; setTorch(true); }
@@ -145,7 +154,7 @@ $('start').onclick=async()=>{
   // Sonst regelt die Automatik die feinen Pulsschwankungen teilweise weg.
   setTimeout(()=>lockExposure(), 2500);
   loop();
-};
+}
 async function lockExposure(){
   if(!track||!running) return;
   const caps=track.getCapabilities?track.getCapabilities():{};
@@ -155,14 +164,17 @@ async function lockExposure(){
   if((caps.focusMode||[]).includes('manual')) adv.push({focusMode:'manual'});
   for(const a of adv){ try{ await track.applyConstraints({advanced:[a]}); }catch(e){} }
 }
-$('stop').onclick=stop;
-function stop(){
+function finish(){
+  recording=false; stop(true);
+  $('csv').disabled=log.length===0;
+  $('idle').textContent='Fertig. Jetzt „Messung senden“.';
+  $('start').textContent='Nochmal'; $('start').style.display='';
+}
+function stop(silent){
   running=false;
   if(stream) stream.getTracks().forEach(t=>t.stop());
   stream=null; torchOn=false;
-  $('start').disabled=false; $('stop').disabled=true; $('shrink').disabled=true; $('torch').disabled=true;
-  $('mFace').disabled=$('mFinger').disabled=false;
-  $('csv').disabled=log.length===0;
+  $('shrink').disabled=true; $('torch').disabled=true;
   $('idle').style.display=''; $('hint').textContent='';
   ov.getContext('2d').clearRect(0,0,ov.width,ov.height);
 }
@@ -224,7 +236,15 @@ function sample(){
   // Bewegung: relative Änderung der Mittelwerte
   if(prevMean){const d=Math.abs(m[0]-prevMean[0])+Math.abs(m[1]-prevMean[1])+Math.abs(m[2]-prevMean[2]); motion=motion*0.85+d*0.15;}
   prevMean=m;
-  pushRaw(now,m);
+  if(quality.c>=0.5){
+    badSince=null;
+    if(!recording){ if(goodSince===null) goodSince=now; if(now-goodSince>1000){ clearBuffers(); prevMean=m; recording=true; recStart=now; } }
+  }else{
+    goodSince=null;
+    if(recording){ if(badSince===null) badSince=now; if(now-badSince>2000){ recording=false; clearBuffers(); } }
+  }
+  if(recording) pushRaw(now,m);
+  if(recording && now-recStart>=DUR){ finish(); return; }
   drawOverlay(); updUI();
 }
 
@@ -368,8 +388,8 @@ function setRow(i,val,txt){
   $('d'+i).style.background=col; const b=$('b'+i); b.style.width=Math.round(val*100)+'%'; b.style.background=col; $('s'+i).textContent=txt;
 }
 function updUI(){
-  const el=(performance.now()-t0)/1000;
-  $('dur').textContent=Math.floor(el/60)+':'+String(Math.floor(el%60)).padStart(2,'0');
+  const el=recording?Math.min(60,(performance.now()-recStart)/1000):0;
+  $('dur').textContent=(el>=60?'1:00':'0:'+String(Math.floor(el)).padStart(2,'0'))+' / 1:00';
   $('fps').textContent=frameTimes.length>1?Math.round((frameTimes.length-1)/((frameTimes.at(-1)-frameTimes[0])/1000))+' fps':'–';
   $('clock').textContent=new Date().toLocaleTimeString('de-DE');
   const c=quality.c;
@@ -382,8 +402,8 @@ function updUI(){
   $('bpm').textContent=bpmVal&&sq>0.33&&c>0.3?Math.round(bpmVal):'--';
   // Hinweis im Bild
   let h='';
-  if(mode==='face') h=c<0.3?'Gesicht ins Oval, Augen auf die Linie':calm<0.4?'Ruhig halten':!bpmVal?'Gut so, Puls wird gesammelt …':'';
-  else h=c<0.3?(torchOn?'Finger ganz auf Kamera und Licht':'Finger auf die Rückkamera, unter helle Lampe'):calm<0.4?'Finger locker auflegen, nicht drücken':!bpmVal?'Gut so, Puls wird gesammelt …':'';
+  if(mode==='face') h=c<0.3?'Gesicht ins Oval, Augen auf die Linie':calm<0.4?'Ruhig halten':!recording?'Gut so …':!bpmVal?'Messung läuft …':'';
+  else h=c<0.3?(torchOn?'Finger ganz auf Kamera und Licht':'Finger auf die Rückkamera, unter helle Lampe'):calm<0.4?'Finger locker auflegen, nicht drücken':!recording?'Gut so …':!bpmVal?'Messung läuft …':'';
   $('hint').textContent=h;
   // Schläge, RMSSD (nur Kurvenvergleich, keine Bewertung)
   const pk=peaks.filter(t=>t>performance.now()-60000); $('beats').textContent=peaks.length;
@@ -418,6 +438,7 @@ $('csv').onclick=()=>{
     navigator.share({files:[file],title:'Sensortest',text:'Sensortest-Messung (nur Kurve, kein Bild)'}).catch(()=>{});
   }else{ a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
 };
+startCam();
 })();
 </script>
 </body>
