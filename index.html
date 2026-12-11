@@ -41,38 +41,40 @@ canvas.curve{width:100%;height:150px;background:#0c1328;border-radius:8px;displa
 .meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px;color:#cfd8f5;margin-top:8px}
 .meta b{font-variant-numeric:tabular-nums}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-footer{color:var(--mute);font-size:12px;text-align:center;padding:18px}
+@media(max-width:820px){
+  header{padding:8px 12px} main{padding:8px} .modes{margin-bottom:8px;gap:6px} .modes button{flex:1;padding:9px}
+  .card{padding:8px} .grid{gap:8px} .stage{aspect-ratio:auto;height:26vh} .stage.small{height:12vh;width:30%}
+  .priv{margin-top:4px;font-size:11.5px} .actions{margin-top:6px;gap:6px} .actions button{flex:1;padding:10px 8px}
+  .big .v{font-size:40px} .rows{margin:2px 0 4px} .row{padding:1px 0;grid-template-columns:58px 12px 1fr 96px;font-size:13px}
+  canvas.curve{height:80px} .meta{margin-top:4px;font-size:12.5px;gap:12px}
+}
 </style>
 </head>
 <body>
-<header><b>Lazarus Technologies · Sensortest</b><span>Technische Erprobung · kein Medizinprodukt · keine Diagnose</span></header>
+<header><b>Sensortest</b><span>Lazarus Technologies · keine Diagnose</span></header>
 <main>
-  <div class="note">Am PC misst die <b>Webcam</b> den Puls im Gesicht. Am Handy misst die <b>Rückkamera</b> den Puls am Finger. Für den Vergleich öffnen Sie die Seite auf beiden Geräten und starten beide Messungen gleichzeitig. Am Ende laden Sie die Kurven als CSV herunter. Die Zeitstempel erlauben den Abgleich.</div>
-
   <div class="modes">
-    <button id="mFace" class="sel">Gesicht · Webcam / Frontkamera</button>
-    <button id="mFinger">Finger · Rückkamera am Handy</button>
+    <button id="mFace" class="sel">Gesicht</button>
+    <button id="mFinger">Finger</button>
   </div>
-
   <div class="grid">
     <div class="card">
       <div id="stage" class="stage mirror">
         <video id="vid" playsinline muted></video>
         <canvas id="ov" class="ov"></canvas>
-        <div id="idle" class="idle">Kamera ist aus.<br>Mit „Messung starten“ schalten Sie sie ein.</div>
+        <div id="idle" class="idle">Kamera aus</div>
         <div id="hint" class="hint"></div>
       </div>
-      <div class="priv">Ihr Bild bleibt auf diesem Gerät. Es wird weder hochgeladen noch gespeichert. Ausgewertet werden nur Farbmittelwerte, daraus entsteht die Pulskurve.</div>
+      <div class="priv">Bild bleibt auf dem Gerät, nur die Kurve wird berechnet.</div>
       <div class="actions">
-        <button id="start" class="prim">Messung starten</button>
-        <button id="stop" disabled>Stoppen</button>
-        <button id="shrink" disabled>Bild verkleinern</button>
-        <button id="torch" disabled style="display:none">Licht an/aus</button>
+        <button id="start" class="prim">Start</button>
+        <button id="stop" disabled>Stopp</button>
+        <button id="shrink" disabled>Bild klein</button>
+        <button id="torch" disabled style="display:none">Licht</button>
       </div>
     </div>
-
     <div class="card">
-      <div class="big"><span class="v" id="bpm">--</span><span class="u">Schläge/min</span></div>
+      <div class="big"><span class="v" id="bpm">--</span><span class="u">/min</span></div>
       <div class="rows">
         <div class="row"><span id="l1">Gesicht</span><span class="dot" id="d1"></span><div class="bar"><i id="b1"></i></div><span id="s1">–</span></div>
         <div class="row"><span>Ruhe</span><span class="dot" id="d2"></span><div class="bar"><i id="b2"></i></div><span id="s2">–</span></div>
@@ -80,20 +82,18 @@ footer{color:var(--mute);font-size:12px;text-align:center;padding:18px}
       </div>
       <canvas id="curve" class="curve"></canvas>
       <div class="meta">
-        <span>Dauer <b id="dur">0:00</b></span>
-        <span>Bildrate <b id="fps">–</b></span>
+        <span><b id="dur">0:00</b></span>
+        <span><b id="fps">–</b></span>
         <span>Schläge <b id="beats">0</b></span>
         <span>RMSSD <b id="rmssd">–</b></span>
-        <span>Uhr <b id="clock">–</b></span>
+        <span style="display:none"><b id="clock">–</b></span>
       </div>
       <div class="actions">
-        <button id="csv" disabled>Kurve als CSV</button>
+        <button id="csv" class="prim" disabled>Messung senden</button>
       </div>
-      <div class="small-txt" style="margin-top:8px">Die Werte dienen nur dem Technikvergleich zwischen Gesicht und Finger. Sie sind nicht zur Beurteilung der Gesundheit gedacht.</div>
     </div>
   </div>
 </main>
-<footer>Sensortest v0.1 · Verarbeitung vollständig im Browser · keine Datenübertragung</footer>
 
 <script>
 (()=>{
@@ -141,8 +141,20 @@ $('start').onclick=async()=>{
   const caps=track.getCapabilities?track.getCapabilities():{};
   if(mode==='finger' && caps.torch){ $('torch').style.display=''; $('torch').disabled=false; setTorch(true); }
   else $('torch').style.display='none';
+  // Belichtung und Weißabgleich festhalten, sobald sich die Kamera eingestellt hat.
+  // Sonst regelt die Automatik die feinen Pulsschwankungen teilweise weg.
+  setTimeout(()=>lockExposure(), 2500);
   loop();
 };
+async function lockExposure(){
+  if(!track||!running) return;
+  const caps=track.getCapabilities?track.getCapabilities():{};
+  const adv=[];
+  if((caps.exposureMode||[]).includes('manual')) adv.push({exposureMode:'manual'});
+  if((caps.whiteBalanceMode||[]).includes('manual')) adv.push({whiteBalanceMode:'manual'});
+  if((caps.focusMode||[]).includes('manual')) adv.push({focusMode:'manual'});
+  for(const a of adv){ try{ await track.applyConstraints({advanced:[a]}); }catch(e){} }
+}
 $('stop').onclick=stop;
 function stop(){
   running=false;
@@ -154,7 +166,7 @@ function stop(){
   $('idle').style.display=''; $('hint').textContent='';
   ov.getContext('2d').clearRect(0,0,ov.width,ov.height);
 }
-$('shrink').onclick=()=>{stage.classList.toggle('small'); $('shrink').textContent=stage.classList.contains('small')?'Bild vergrößern':'Bild verkleinern';};
+$('shrink').onclick=()=>{stage.classList.toggle('small'); $('shrink').textContent=stage.classList.contains('small')?'Bild groß':'Bild klein';};
 $('torch').onclick=()=>setTorch(!torchOn);
 async function setTorch(on){ try{ await track.applyConstraints({advanced:[{torch:on}]}); torchOn=on; }catch(e){} }
 
@@ -241,7 +253,9 @@ function biquad(type,f0,Q){
   return k;
 }
 let chain=[];
-function resetFilters(){chain=[biquad('hp',0.7,0.707),biquad('hp',0.7,0.707),biquad('lp',3.5,0.707),biquad('lp',3.5,0.707)];}
+const mkChain=()=>[biquad('hp',0.7,0.707),biquad('hp',0.7,0.707),biquad('lp',3.5,0.707),biquad('lp',3.5,0.707)];
+let chainG=[], filtR=[], filtG=[], fingerCh='R';
+function resetFilters(){chain=mkChain();chainG=mkChain();filtR=[];filtG=[];fingerCh='R';}
 resetFilters();
 
 // ---------- POS (Wang et al. 2017) bzw. Rotkanal (Finger) ----------
@@ -265,11 +279,29 @@ function onUni(){
     }
     if(H.length>L*4) H.splice(0,H.length-L*4);
   }else{
-    out=-uni[n][0];
+    // Finger: Rot- und Grünkanal parallel; genutzt wird der Kanal mit dem klareren Signal.
+    // Rot läuft bei starkem Licht oft in die Sättigung, dann ist Grün besser.
+    const t=tUni[n];
+    let yr=-uni[n][0]; for(const f of chain) yr=f.run(yr);
+    let yg=-uni[n][1]; for(const f of chainG) yg=f.run(yg);
+    filtR.push({t,y:yr}); filtG.push({t,y:yg});
+    if(filtR.length>FS*20){filtR.shift();filtG.shift();}
+    if(filtR.length%15===0 && filtR.length>=FS*5){
+      const a=spectrum(filtR), b=spectrum(filtG);
+      const satR=uni[n][0]>245;
+      fingerCh=(satR||b.snr>a.snr+1)?'G':(a.snr>b.snr+1?'R':fingerCh);
+    }
+    filt=fingerCh==='G'?filtG:filtR;
+    out=fingerCh==='G'?-uni[n][1]:-uni[n][0];
+    pos.push(out);
+    detectPeak();
+    log.push([Math.round(performance.timeOrigin+t), out.toFixed(6), filt[filt.length-1].y.toFixed(6), bpmVal?bpmVal.toFixed(1):'', quality.c.toFixed(2), fingerCh]);
+    if(filt.length%15===0) estimate();
+    return;
   }
   if(out===null) return;
   let y=out; for(const f of chain) y=f.run(y);
-  const t=tUni[n]-(mode==='face'?(L-1)*1000/FS:0);
+  const t=tUni[n]-(L-1)*1000/FS;
   pos.push(out); filt.push({t,y});
   if(filt.length>FS*20) filt.shift();
   detectPeak();
@@ -290,6 +322,13 @@ function detectPeak(){
 }
 
 // ---------- Frequenzschätzung (10 s, 42–210 /min) ----------
+function spectrum(arr){
+  const N=Math.min(arr.length,FS*10); const x=arr.slice(-N).map(p=>p.y);
+  let best=0,bf=0,tot=0; const P=[];
+  for(let f=0.7;f<=3.5;f+=0.02){let re=0,im=0;for(let i=0;i<N;i++){const w=2*Math.PI*f*i/FS;re+=x[i]*Math.cos(w);im+=x[i]*Math.sin(w);}const p=re*re+im*im;P.push([f,p]);tot+=p;if(p>best){best=p;bf=f;}}
+  let sig=0; for(const [f,p] of P) if(Math.abs(f-bf)<=0.1||Math.abs(f-2*bf)<=0.15) sig+=p;
+  return {bf,snr:10*Math.log10(sig/Math.max(tot-sig,1e-12))};
+}
 function estimate(){
   const N=Math.min(filt.length,FS*10); if(N<FS*5){bpmVal=null;return;}
   const x=filt.slice(-N).map(p=>p.y);
@@ -343,8 +382,8 @@ function updUI(){
   $('bpm').textContent=bpmVal&&sq>0.33&&c>0.3?Math.round(bpmVal):'--';
   // Hinweis im Bild
   let h='';
-  if(mode==='face') h=c<0.3?'Gesicht in das Oval, Augen auf die Linie.':calm<0.4?'Bitte ruhig halten.':!bpmVal?'Gut so. Puls wird gesammelt …':'';
-  else h=c<0.3?'Zeigefinger ganz auf die Rückkamera legen.':calm<0.4?'Finger locker aufliegen lassen, nicht drücken.':!bpmVal?'Gut so. Puls wird gesammelt …':'';
+  if(mode==='face') h=c<0.3?'Gesicht ins Oval, Augen auf die Linie':calm<0.4?'Ruhig halten':!bpmVal?'Gut so, Puls wird gesammelt …':'';
+  else h=c<0.3?(torchOn?'Finger ganz auf Kamera und Licht':'Finger auf die Rückkamera, unter helle Lampe'):calm<0.4?'Finger locker auflegen, nicht drücken':!bpmVal?'Gut so, Puls wird gesammelt …':'';
   $('hint').textContent=h;
   // Schläge, RMSSD (nur Kurvenvergleich, keine Bewertung)
   const pk=peaks.filter(t=>t>performance.now()-60000); $('beats').textContent=peaks.length;
@@ -367,11 +406,17 @@ function drawCurve(){
 
 // ---------- CSV ----------
 $('csv').onclick=()=>{
-  const head='zeit_ms_epoch,rohsignal,gefiltert,bpm_schaetzung,kontakt\n';
+  const ua=navigator.userAgent.replace(/,/g,' ');
+  const meta=`# sensortest v0.2,modus=${mode},geraet=${ua},licht=${torchOn},bpm_ende=${bpmVal?bpmVal.toFixed(1):''},snr_db=${snr.toFixed(1)},schlaege=${peaks.length}\n`;
+  const head=meta+'zeit_ms_epoch,rohsignal,gefiltert,bpm_schaetzung,kontakt,kanal\n';
   const blob=new Blob([head+log.map(r=>r.join(',')).join('\n')],{type:'text/csv'});
   const a=document.createElement('a'); const d=new Date();
   a.href=URL.createObjectURL(blob); a.download=`sensortest_${mode==='face'?'gesicht':'finger'}_${d.toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`;
-  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  const file=new File([blob],a.download,{type:'text/csv'});
+  // Auf dem Handy: Teilen-Menü (AirDrop, Mail, Dateien …). Sonst: Download.
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    navigator.share({files:[file],title:'Sensortest',text:'Sensortest-Messung (nur Kurve, kein Bild)'}).catch(()=>{});
+  }else{ a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
 };
 })();
 </script>
